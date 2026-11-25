@@ -1,18 +1,30 @@
 ---
 name: android-pad-rom-adapt
-description: '把手机/平板的 HyperOS(澎湃)、MIUI、ColorOS 类 ROM 移植到别的平板后的「形态适配 + 镜像手术 + 刷机兜底」方法论。用于：移植后界面还是手机布局/控制中心怪、要判断 ROM 到底认不认自己是平板、要按 dp 而不是拍脑袋定 density、要在没有 root 的解锁机上改 system/system_ext/product（debugfs 注入文件、补 SELinux 标签、重算 AVB 哈希树与 vbmeta_system、fastbootd 刷入）、要判断某次改动是否可复现安全（重建 vbmeta 逐字节比对）、以及 9008/fastbootd 各能刷什么、Sahara 卡死怎么救。也适用于回答「为什么改了密度桌面还是没变」「注入的文件为什么读不到」「刷完 vbmeta 不起作用/开不了机」。'
+description: '把手机/平板的 HyperOS(澎湃)、MIUI、ColorOS 类 ROM 或 TWRP/Recovery 移植到别的平板后的「AI 排障方法论 + 形态适配 + 镜像/Ramdisk 手术 + 刷机兜底」全流程 skill。用于：移植后界面还是手机布局/控制中心怪、按 dp 定 density、无 root 下改 system/system_ext/product（debugfs + SELinux 标签 + AVB 重签 + 可复现校验）、GKI/Boot Header v4 双 ramdisk 手术与 TWRP 适配（ABL 32 MiB 合并上限、LZ4 legacy 拼接、ELF 依赖审计、VINTF 跨版本兼容、背光/触控固件加载、活体 ADB 热修）、以及 9008/fastbootd 救砖。'
 ---
 
-# 平板 ROM 移植 · 形态适配与镜像手术
+# 平板 ROM 移植 · 形态适配、镜像手术与 AI 排障协议
 
-本 skill 是**方法论 + 判据表**，不是某台机器的日志。所有结论都标了证据等级：
+本 skill 是**方法论 + 判据表 + AI 模型执行协议**，不是某台机器的流水账。所有结论都标了证据等级：
 
 - `【实机】` 在本机真实跑过、有原始输出
-- `【源码】` 反编译/反汇编看到的确切实现，给出类名与方法
+- `【源码】` 反编译/反汇编看到的确切实现，给出类名、方法或指令地址
 - `【推断】` 由前两者推出来，未单独验证
 - `【未证】` 没有证据，别当结论用
 
 配套设备专用知识（TB331FC 的分区表、ABL 白名单、recovery 死路等）在 `tb331fc-flash-porting` skill 里，别在这里重复查。
+
+## §0 AI 模型执行协议（如何思考、取证与动工具）
+
+> **给模型看的硬约束**：在执行任何刷机、改镜像或诊断任务时，严格按以下五条工作，禁止凭经验瞎猜或跳步。
+
+1. **五层漏斗定位，先定层再动手**：遇到开机失败/功能异常，先按「**L0 ABL/Fastboot（2~5s 退回）→ L1 Kernel/Initramfs（卡第一屏）→ L2 Init/ELF/SELinux（重进 Fastboot 或服务静默退出）→ L3 VINTF/HAL/Crypto（卡启动图/解密挂死）→ L4 Framework/UI/外设（布局、背光、触控）**」逐层收窄，严禁跨层盲改。
+2. **只读探查并行化，一次拿齐上下文**：查症状时把无副作用的只读命令合并执行（如一次 `adb shell` 同时采集 `ps -A`、`lsmod`、`dmesg`、`logcat -b crash`、`getprop`），避免单步轮询浪费上下文。
+3. **活体热修优先于全量重编（Live Hot-Patch First）**：只要 `adb` 已在线（哪怕屏幕还黑着或卡在启动图），**禁止每改一行就重新编译整个 ROM/Recovery**。优先在内存中 `adb push` 缺库/配置、`insmod`/`rmmod` 重载模块、`start/stop` 拉起服务、`killall` 重启守护进程，10 秒内验证全部根因后，再一次性固化到离线镜像与 Git 仓库。
+4. **刷前静态预检（Pre-flight Gate）+ 槽位红线**：
+   - 任何写入前必须确认 `fastboot getvar current-slot` 与目标分区匹配，**绝不触碰未备份的主槽核心引导分区**，且永远在动手前准备好一条命令的原厂回滚路径；
+   - 刷入自制 `boot`/`vendor_boot`/`recovery` 前，必须本地脚本核验：`magic`、`header_version`、`kernel_size`、`ramdisk_size`（及与 `vendor_ramdisk` 合并后的总大小）、`os_version`、`signature_size`、AVB footer，以及 ELF 二进制的 `0755` 可执行位。
+5. **用工具拿铁证，绝不把推断写成结论**：能用 `avbtool info_image`、`readelf -d`/`pyelftools`、`objdump` 反汇编、`logcat -b events | grep avc` 拿到确定证据的，绝不口头猜测；证伪的结果必须明确记录并更新禁止清单。
 
 ## 什么时候用本 skill
 
@@ -26,6 +38,7 @@ description: '把手机/平板的 HyperOS(澎湃)、MIUI、ColorOS 类 ROM 移�
 | 改完镜像要不要重签 vbmeta、怎么验 | §3 + `references/02-image-surgery-avb.md` §3–§4 |
 | 9008 能刷什么、fastbootd 能刷什么 | §4 + `references/03-flash-and-unbrick.md` |
 | 要做个一键刷机包发出去 | `references/04-flashkit-template.md` |
+| GKI v4 / Recovery / TWRP 手术、ABL 限制、ELF/VINTF 排障与 Agent 工作流 | §0 + §6 + `references/05-agent-playbook-and-v4-recovery.md` |
 | 出现某症状不知道是哪一层 | `references/troubleshooting.md` |
 
 ## §1 先搞清楚"手机布局"到底是什么
@@ -138,6 +151,19 @@ density_max = 屏幕短边像素 × 160 / 600        # 要 sw≥600dp 就必须 
 4. **改前必备份、改后必验**：备份到独立目录 + 记录 sha256；改完跑一遍验证清单（`references/troubleshooting.md` 末尾）。
 5. **别把"能跑"当"懂了"**：本 skill 里 `【实机】` 的结论都附了可复现路径，复现不了就降级成 `【推断】`。
 
+## §6 常用诊断与手术工具箱
+
+| 场景 | 首选工具 / 命令 | 解决什么问题 |
+|---|---|---|
+| AVB 校验链核查与重签 | `python3 avbtool.py info_image` / `add_hash_footer` / `make_vbmeta_image` | 核对原厂 footer 算法/分区大小、做逐字节可复现校验 |
+| 无 root 离线改 ext4 | `debugfs -w -R 'write ...'` + `ea_set ... security.selinux` + `e2fsck -fy` | 离线注入文件并补 SELinux xattr，避免 `unlabeled` |
+| Boot/Recovery v4 镜像解剖 | Python `struct` 解析前 4096B + `cpio -o -H newc -R 0:0` + `lz4 -l -9` | 秒级校验/重打包纯 ramdisk，对齐原厂头字段与压缩格式 |
+| ELF 动态依赖全量审计 | `readelf -d` / Python `pyelftools` 递归扫 `DT_NEEDED` | 移植 HAL/加密服务前一次性找齐缺失的 `.so`（含 `/apex` VNDK） |
+| ABL / Bootloader 逆向取证 | `aarch64-linux-gnu-objdump` + ADRP/ADD 字符串交叉引用 | 直接读出高通 `LinuxLoader.efi` 的硬编码分支与缓冲区上限 |
+| 运行时分层取证 | `logcat -b crash`、`logcat -b events \| grep avc`、`dmesg`、`ps -A` | 区分链接失败、SELinux 拒绝、VINTF 解析报错与硬件驱动未加载 |
+
+> 跨平台实操铁律：Windows PowerShell 调 WSL 时**不要写多层引号嵌套的单行脚本**，复杂逻辑一律落盘 `.py` 再执行；WSL `/tmp` 会随自动休眠清空，持久化工作目录请放 `~/`；在 Windows NTFS 上用 Git 提交 Linux ELF 二进制必须执行 `git update-index --chmod=+x`。
+
 ## 禁止清单（已被实证推翻，别再试）
 
 - ❌ 靠改 `device_features/*.xml` 的 `is_pad` 来切平板形态 —— 决定权在 `ro.build.characteristics`。
@@ -148,3 +174,7 @@ density_max = 屏幕短边像素 × 160 / 600        # 要 sw≥600dp 就必须 
 - ❌ 在未确认参数可复现之前就改镜像 —— 出问题会怀疑到所有变量上。
 - ❌ 用 9008 试图写 `system`/`product` 这类逻辑分区 —— 它没有固定扇区。
 - ❌ 用软件 RESET_REQ 想让卡在 Sahara 的设备重启 —— 真机上不生效，必须物理断电。
+- ❌ 在 `vendor_ramdisk` 为 LZ4 legacy 的 GKI 设备上把 `recovery`/`init_boot` ramdisk 压成 gzip 或 zstd —— 内核只解第一层压缩格式，第二段会被静默丢弃导致卡第一屏。
+- ❌ 用普通用户 `cpio -o` 不带 `-R 0:0` 打包 ramdisk，或盲目对 `linker64`/`libc`/`init` 执行 `strip` —— 会导致 `init` 崩溃并触发 `reboot,bootloader`。
+- ❌ ADB 已经在线却为改一行 `.rc` 或补一个 `.so` 等 40 分钟全量重编 —— 先内存热修验证完再一次性固化。
+- ❌ 在 GitHub Actions 推送新 commit 后点旧记录里的「Re-run all jobs」—— Re-run 会锁定旧 commit，必须点新的「Run workflow」。

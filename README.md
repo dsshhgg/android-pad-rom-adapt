@@ -22,6 +22,7 @@ references/
   02-image-surgery-avb.md        debugfs 注入 + SELinux 标签 + AVB 重签 + 可复现校验 + 刷入时序
   03-flash-and-unbrick.md        fastbootd vs 9008、物理分区落点、fh_loader 流程、Sahara 坑、救砖决策树
   04-flashkit-template.md        做一键刷机包：目录、编码三坑、脚本骨架、打包发布、文档清单
+  05-agent-playbook-and-v4-recovery.md  AI 排障协议、五层漏斗、活体热修、GKI v4/TWRP 双 ramdisk 与 VINTF 实操
   troubleshooting.md             症状 → 层级 → 处置 表（含两个日志假阳性）
 scripts/
   inject_file_with_selinux.sh    往 ext4 镜像写文件并补 SELinux 标签（带 AVB footer 检测）
@@ -53,6 +54,7 @@ Claude/其他 agent：`SKILL.md` 的 YAML frontmatter（`name` / `description`�
 
 ## 版本
 
+- v1.1 · 2026-11-25 · 补充 AI 模型执行协议（五层漏斗、活体热修、预检门禁）、常用工具箱，以及 GKI v4 / Recovery 双 ramdisk / ELF / VINTF / 外设排障手册
 - v1.0 · 2026-11-14 · 初版
 
 ## 许可
