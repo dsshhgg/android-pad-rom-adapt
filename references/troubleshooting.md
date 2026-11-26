@@ -44,8 +44,9 @@
 | 逻辑分区坏了但 9008 刷不了 | 分区是否在 super | 先修 vbmeta 进 fastbootd；否则官方整包 |
 | 开机弹「Android 系统 · 内部出现问题」 | `getprop sys.init.updatable_crashing`（空则是一次性） | 多为某个 updatable 分区服务崩过一次（如 adbd 首连崩）。按确定即可；要彻底不弹：`settings put global hide_error_dialogs 1` |
 | 桌面/系统 UI 反复重启 | `logcat -b crash` 有重复 FATAL | 看堆栈定位组件；临时可在 init rc 里 `stop` 掉崩溃服务，但要在文档里标明这是权宜 |
-| 刷自制 Recovery 2~5s 退回 Fastboot | 算 `recovery_ramdisk + vendor_ramdisk + bootconfig` 总大小 + 查 v4 头 `signature_size` | `【源码】【实机】` 合并超过 ABL 上限（常见 32 MiB）或 v4 头不匹配；精简 ramdisk 并对齐原厂头字段与 AVB footer |
-| 刷自制 Recovery 卡第一屏（无 ADB/无 Fastboot） | 查 `recovery` ramdisk 魔数是否与 `vendor_ramdisk` 同为 LZ4 legacy (`02 21 4c 18`) | `【实机】` 异构压缩（gzip/zstd 接在 LZ4 后）会被内核丢弃第二段；改用 `lz4 -l -9` 并压进上限 |
+| 刷自制 Recovery 后回 Fastboot | 用可验证的原厂控制组确认触发；读取 v4 头、读回哈希和板级预算 | 启动路径、镜像格式、单项/总量限额都要分别核对，退回时间不能单独定位；见 [Recovery 专项](05-agent-playbook-and-v4-recovery.md) |
+| Recovery 卡第一屏（无 ADB/无 Fastboot） | 核对最终镜像的压缩格式、`/init`、adbd 及依赖；对比已验证启动的样本 | LZ4 legacy 是 TB331FC 的实测基线，不代表 gzip/zstd 必挂，也不能凭无 ADB 断言镜像没执行。 |
+| UEFI 只有 Logo 或 retry 减少 | 用同次启动的入口标记、USB 时间线与槽位读数交叉分析 | retry 只辅助确认槽位尝试；无色带不证明未交接。见 [证据判读](06-evidence-cases.md)。 |
 | 卡 Recovery 启动图（ADB 已通但进不去主菜单） | `logcat -d \| grep -iE 'keystore\|vintf\|CANNOT LINK'` | `【实机】` 多为 `keystore2` 因 `libvintf@4.0` 拒读 `manifest version="5.0"` 崩溃，或 `qseecomd` 缺 `.so`；先 ADB 热修验证再打包 |
 | 进了 Recovery 但无触控 / 息屏后按电源键不亮 | `dmesg \| grep -iE 'firmware\|backlight'` + `ls /sys/class/backlight/` | `【实机】` 触控固件放 `/lib/firmware/` 供内核直读；背光路径绑到真实硬件节点（如 `bkl-bl` 而非 `panel0-backlight`） |
 
